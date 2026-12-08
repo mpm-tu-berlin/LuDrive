@@ -1,0 +1,348 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>LuDrive Control Suite</title>
+<link rel="stylesheet" href="style.css">
+<link rel="icon" href="data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 viewBox=%220 0 32 32%22%3E%3Crect width=%2232%22 height=%2232%22 rx=%227%22 fill=%22%231f2a36%22/%3E%3Ctext x=%2216%22 y=%2222%22 font-size=%2215%22 font-family=%22Arial%22 font-weight=%22bold%22 fill=%22%239bbb1f%22 text-anchor=%22middle%22%3EH2%3C/text%3E%3C/svg%3E">
+<script src="vendor/echarts.min.js"></script>
+<script type="module" src="app.js"></script>
+</head>
+<body>
+
+<header class="topbar">
+  <div class="brand">LuDrive <span>Control Suite</span></div>
+
+  <div class="link" id="link">
+    <span class="dot" id="link-dot"></span>
+    <span id="link-text" data-i18n="link.disconnected">Not connected</span>
+    <button id="btn-connect" class="btn" data-i18n="link.connect">Connect…</button>
+    <button id="btn-disconnect" class="btn" hidden data-i18n="link.disconnect">Disconnect</button>
+  </div>
+
+  <div class="role" id="role">
+    <span id="role-text"></span>
+    <button id="btn-take" class="btn" hidden data-i18n="role.take">Take control</button>
+  </div>
+
+  <div class="spacer"></div>
+
+  <button id="btn-record" class="btn rec" aria-pressed="false">
+    <span class="rec-dot"></span><span id="rec-text" data-i18n="rec.start">Start data acq.</span>
+  </button>
+  <select id="lang" aria-label="Language">
+    <option value="en">EN</option><option value="de">DE</option>
+  </select>
+  <button id="btn-about" class="btn icon" title="About / firmware" aria-label="About">i</button>
+  <button id="btn-stop" class="stop" title="Esc">
+    <span data-i18n="stop">STOP</span><small>Esc</small>
+  </button>
+</header>
+
+<div class="layout">
+  <!-- Energy controls: always visible, like the original's left column -->
+  <aside class="energy">
+    <h2 data-i18n="energy.title">Energy controls</h2>
+
+    <div class="ctl">
+      <span class="swatch fc"></span><label data-i18n="fc">Fuel cell</label>
+      <button class="toggle" data-key="fuel_cell"></button>
+    </div>
+    <div class="ctl">
+      <span class="swatch sc"></span><label data-i18n="sc">Supercap</label>
+      <button class="toggle" data-key="supercap"></button>
+    </div>
+    <div class="ctl">
+      <span class="swatch elz"></span><label data-i18n="elz">Electrolyzer</label>
+      <button class="toggle" data-key="electrolyzer"></button>
+      <div class="sub" id="elz-timer"></div>
+    </div>
+
+    <div class="ctl col">
+      <label><span data-i18n="fan">Fan flow rate</span> <small>(cm³/s)</small></label>
+      <div class="slider-row">
+        <input type="range" data-key="fan_cm3s" min="0" max="616" step="1">
+        <input type="number" data-key="fan_cm3s" min="0" max="616" step="1">
+      </div>
+      <div class="chips">
+        <button class="chip" data-preset="fan_cm3s" data-value="0">0</button>
+        <button class="chip" data-preset="fan_cm3s" data-value="200">200</button>
+        <button class="chip" data-preset="fan_cm3s" data-value="400">400</button>
+        <button class="chip" data-preset="fan_cm3s" data-value="600">600</button>
+      </div>
+    </div>
+
+    <div class="ctl col">
+      <label><span data-i18n="eload">Electronic load</span> <small>(A)</small></label>
+      <div class="slider-row">
+        <input type="range" data-key="eload_a" min="0" max="1" step="0.01">
+        <input type="number" data-key="eload_a" min="0" max="1" step="0.01">
+      </div>
+    </div>
+
+    <div class="ctl">
+      <label data-i18n="coasting">Coasting</label>
+      <button class="toggle" data-key="coasting"></button>
+      <div class="sub" data-i18n="coasting.hint">Recuperation 20 % + test bench 65 %</div>
+    </div>
+    <div class="ctl">
+      <label data-i18n="charge">Charge system battery</label>
+      <button class="toggle" data-key="charge_battery"></button>
+    </div>
+
+    <div class="ctl col">
+      <label><span data-i18n="sample">Sample period</span> <small>(s)</small></label>
+      <select data-key="sample_period_s">
+        <option value="0.1">0.1</option><option value="0.2">0.2</option>
+        <option value="0.5">0.5</option><option value="1">1</option>
+        <option value="2">2</option><option value="5">5</option>
+      </select>
+    </div>
+  </aside>
+
+  <main>
+    <nav class="tabs" role="tablist">
+      <button role="tab" data-tab="control" aria-selected="true" data-i18n="tab.control">Control</button>
+      <button role="tab" data-tab="flow" data-i18n="tab.flow">Energy flow</button>
+      <button role="tab" data-tab="plots" data-i18n="tab.plots">Live plots</button>
+      <button role="tab" data-tab="elz" data-i18n="tab.elz">Electrolyzer</button>
+      <button role="tab" data-tab="fc" data-i18n="tab.fc">Fuel cell</button>
+      <button role="tab" data-tab="sc" data-i18n="tab.sc">Supercap</button>
+      <button role="tab" data-tab="log" data-i18n="tab.log">Log</button>
+    </nav>
+
+    <!-- CONTROL -->
+    <section class="tab" id="tab-control">
+      <div class="control-grid">
+        <div class="panel drive">
+          <h3 data-i18n="vehicle">Vehicle</h3>
+          <div class="pedals">
+            <div class="pedal">
+              <input type="range" class="vertical" data-key="vehicle_power_pct" min="0" max="99" step="1" id="pedal-power">
+              <input type="number" data-key="vehicle_power_pct" min="0" max="99" step="1">
+              <label data-i18n="power">Vehicle power (%)</label>
+            </div>
+            <div class="pedal">
+              <input type="range" class="vertical recup" data-key="recuperation_pct" min="0" max="100" step="1">
+              <input type="number" data-key="recuperation_pct" min="0" max="100" step="1">
+              <label data-i18n="recup">Recuperation (%)</label>
+            </div>
+          </div>
+          <div class="drive-buttons">
+            <button class="toggle wide" id="btn-elastic" aria-pressed="false" data-i18n-title="elastic.hint"><span data-i18n="elastic">Elastic</span></button>
+            <button class="toggle wide" data-key="reverse"><span data-i18n="reverse">Reverse gear</span></button>
+          </div>
+          <div class="drive-state" id="drive-state"></div>
+          <div class="sub warn" id="recup-timer"></div>
+        </div>
+
+        <div class="panel bench">
+          <h3 data-i18n="bench">Test bench</h3>
+          <div class="pedals">
+            <div class="pedal">
+              <input type="range" class="vertical" data-key="testbench_power_pct" min="0" max="100" step="1">
+              <input type="number" data-key="testbench_power_pct" min="0" max="100" step="1">
+              <label data-i18n="benchpower">Test bench power (%)</label>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel gauges">
+          <div class="speed">
+            <div class="big" id="speed">–</div><div class="unit">km/h</div>
+          </div>
+          <div class="gauge" id="g-power"></div>
+          <div class="gauge" id="g-rpm"></div>
+          <div class="gauge" id="g-tb"></div>
+        </div>
+
+        <div class="panel components">
+          <div class="comp fc">
+            <h4 data-i18n="fc">Fuel cell</h4>
+            <div class="readouts">
+              <div><span data-i18n="voltage">Voltage</span><b data-m="fc_v" data-d="2">–</b> V</div>
+              <div><span data-i18n="current">Current</span><b data-m="fc_a" data-d="3">–</b> A</div>
+              <div><span data-i18n="powerw">Power</span><b data-m="fc_w" data-d="3">–</b> W</div>
+            </div>
+            <div class="cells" id="cells" data-i18n-title="cells">
+              <div class="cell"><div class="bar"><i></i></div><span>1</span></div>
+              <div class="cell"><div class="bar"><i></i></div><span>2</span></div>
+              <div class="cell"><div class="bar"><i></i></div><span>3</span></div>
+              <div class="cell"><div class="bar"><i></i></div><span>4</span></div>
+              <div class="cell"><div class="bar"><i></i></div><span>5</span></div>
+            </div>
+            <div class="cells-cap" data-i18n="cells">Single cell voltages (0–1 V)</div>
+          </div>
+          <div class="comp sc">
+            <h4 data-i18n="sc">Supercap</h4>
+            <div class="readouts">
+              <div><span data-i18n="voltage">Voltage</span><b data-m="sc_v" data-d="2">–</b> V</div>
+              <div><span data-i18n="current">Current</span><b data-m="sc_a" data-d="3">–</b> A</div>
+              <div><span data-i18n="energyws">Energy</span><b data-m="sc_ws" data-d="2">–</b> Ws</div>
+            </div>
+            <div class="meter"><i id="sc-meter"></i><span id="sc-pct">–</span></div>
+          </div>
+          <div class="comp elz">
+            <h4 data-i18n="elz">Electrolyzer</h4>
+            <div class="readouts">
+              <div><span data-i18n="voltage">Voltage</span><b data-m="elz_v" data-d="2">–</b> V</div>
+              <div><span data-i18n="current">Current</span><b data-m="elz_a" data-d="3">–</b> A</div>
+              <div><span data-i18n="powerw">Power</span><b data-m="elz_w" data-d="2">–</b> W</div>
+            </div>
+          </div>
+        </div>
+
+        <div class="panel trend"><div class="chart" id="chart-trend"></div></div>
+      </div>
+    </section>
+
+    <!-- ENERGY FLOW -->
+    <section class="tab" id="tab-flow" hidden>
+      <div class="panel flow-panel"><div id="flow"></div></div>
+    </section>
+
+    <!-- LIVE PLOTS -->
+    <section class="tab" id="tab-plots" hidden>
+      <div class="toolbar">
+        <button class="btn" id="plots-pause" data-i18n="plots.pause">Pause</button>
+        <button class="btn" id="plots-clear" data-i18n="plots.clear">Clear chart</button>
+        <button class="btn" id="plots-csv" data-i18n="plots.csv">Export CSV</button>
+        <button class="btn" id="plots-copy" data-i18n="plots.copy">Copy data to clipboard</button>
+        <label class="inline"><span data-i18n="plots.window">Window</span>
+          <select id="plots-window">
+            <option value="60">1 min</option><option value="120" selected>2 min</option>
+            <option value="300">5 min</option><option value="600">10 min</option>
+          </select>
+        </label>
+      </div>
+      <div class="plots-layout">
+        <div class="series-picker" id="series-picker"></div>
+        <div class="panel chart big" id="chart-all"></div>
+      </div>
+    </section>
+
+    <!-- ELECTROLYZER -->
+    <section class="tab" id="tab-elz" hidden>
+      <div class="component-tab">
+        <div class="panel chart" id="chart-elz"></div>
+        <div class="panel chart" id="xy-elz"></div>
+        <div class="panel setters">
+          <label><span data-i18n="elz.set">Electrolyzer set voltage</span> <small>(V)</small></label>
+          <div class="slider-row">
+            <input type="range" data-key="electrolyzer_v" min="0" max="4" step="0.05">
+            <input type="number" data-key="electrolyzer_v" min="0" max="4" step="0.05">
+          </div>
+          <button class="btn" data-clear-xy="elz" data-i18n="xy.clear">Clear curve</button>
+          <p class="hint" data-i18n="elz.hint"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- FUEL CELL -->
+    <section class="tab" id="tab-fc" hidden>
+      <div class="component-tab">
+        <div class="panel chart" id="chart-fc"></div>
+        <div class="panel chart" id="xy-fc"></div>
+        <div class="panel setters">
+          <div class="ctl"><label data-i18n="fc">Fuel cell</label><button class="toggle" data-key="fuel_cell"></button></div>
+          <label><span data-i18n="eload">Electronic load</span> <small>(A)</small></label>
+          <div class="slider-row">
+            <input type="range" data-key="eload_a" min="0" max="1" step="0.01">
+            <input type="number" data-key="eload_a" min="0" max="1" step="0.01">
+          </div>
+          <label><span data-i18n="fan">Fan flow rate</span> <small>(cm³/s)</small></label>
+          <div class="slider-row">
+            <input type="range" data-key="fan_cm3s" min="0" max="616" step="1">
+            <input type="number" data-key="fan_cm3s" min="0" max="616" step="1">
+          </div>
+          <button class="btn" data-clear-xy="fc" data-i18n="xy.clear">Clear curve</button>
+          <p class="hint" data-i18n="fc.hint"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- SUPERCAP -->
+    <section class="tab" id="tab-sc" hidden>
+      <div class="component-tab">
+        <div class="panel chart" id="chart-sc"></div>
+        <div class="panel chart" id="xy-sc"></div>
+        <div class="panel setters">
+          <div class="ctl"><label data-i18n="sc">Supercap</label><button class="toggle" data-key="supercap"></button></div>
+          <label><span data-i18n="eload">Electronic load</span> <small>(A)</small></label>
+          <div class="slider-row">
+            <input type="range" data-key="eload_a" min="0" max="1" step="0.01">
+            <input type="number" data-key="eload_a" min="0" max="1" step="0.01">
+          </div>
+          <button class="btn" data-clear-xy="sc" data-i18n="xy.clear">Clear curve</button>
+          <p class="hint" data-i18n="sc.hint"></p>
+        </div>
+      </div>
+    </section>
+
+    <!-- LOG -->
+    <section class="tab" id="tab-log" hidden>
+      <div class="log-layout">
+        <div class="panel">
+          <div class="toolbar">
+            <h3 data-i18n="log.title">Application log</h3>
+            <div class="spacer"></div>
+            <a class="btn" href="/api/log.txt" data-i18n="log.export">Export log</a>
+          </div>
+          <div class="log" id="log"></div>
+        </div>
+        <div class="panel">
+          <div class="toolbar">
+            <h3 data-i18n="rec.title">Measurements</h3>
+            <div class="spacer"></div>
+            <button class="btn" id="rec-refresh" data-i18n="refresh">Refresh</button>
+          </div>
+          <ul class="recordings" id="recordings"></ul>
+        </div>
+      </div>
+    </section>
+  </main>
+</div>
+
+<footer class="statusbar">
+  <span class="led" id="st-bt"></span><span data-i18n="st.bt">Bluetooth</span>
+  <span class="sep"></span>
+  <span class="led" id="st-bat"></span><span data-i18n="st.bat">System battery</span>
+  <b id="st-bat-v">–</b><span id="st-bat-state" class="muted"></span>
+  <span class="sep"></span>
+  <span class="led" id="st-elz"></span><span data-i18n="elz">Electrolyzer</span>
+  <span class="sep"></span>
+  <span class="led" id="st-tb"></span><span data-i18n="bench">Test bench</span>
+  <span class="sep"></span>
+  <span class="led" id="st-acq"></span><span data-i18n="st.acq">Data acquisition</span>
+  <span class="sep"></span>
+  <span class="led" id="st-pp"></span><span data-i18n="st.pp">Supply voltage</span><b id="st-pp-v">–</b>
+  <span class="sep"></span>
+  <span id="st-error" class="error-text"></span>
+  <span class="spacer"></span>
+  <span id="st-sim" class="sim-badge" hidden data-i18n="sim">SIMULATION</span>
+  <span id="clock"></span>
+</footer>
+
+<dialog id="dlg-connect">
+  <form method="dialog">
+    <h3 data-i18n="connect.title">Connect to a car</h3>
+    <p class="muted" data-i18n="connect.help">Switch the car on (BT LED blinking) and scan. All cars are called "EtudeCar": with several cars in the room, hold yours close and pick the strongest signal, or compare the old-UI ID.</p>
+    <div class="toolbar"><button type="button" class="btn" id="btn-scan" data-i18n="connect.scan">Scan</button><span id="scan-status" class="muted"></span></div>
+    <table class="cars"><thead><tr><th data-i18n="connect.addr">Address</th><th data-i18n="connect.legacy">Old-UI ID</th><th>RSSI</th><th>Name</th><th></th></tr></thead><tbody id="cars"></tbody></table>
+    <div class="dlg-buttons"><button class="btn" value="cancel" data-i18n="cancel">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="dlg-about">
+  <form method="dialog">
+    <h3>LuDrive Control Suite</h3>
+    <p class="muted" data-i18n="about.text">Open replacement for the Heliocentris HyDrive Control Suite. Uses the computer's own Bluetooth.</p>
+    <table class="fw" id="fw"></table>
+    <div class="dlg-buttons"><button class="btn" value="ok">OK</button></div>
+  </form>
+</dialog>
+
+<div id="toasts"></div>
+</body>
+</html>

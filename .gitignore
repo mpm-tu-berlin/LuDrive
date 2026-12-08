@@ -1,0 +1,17 @@
+# Python
+__pycache__/
+*.py[cod]
+.venv/
+.pytest_cache/
+*.egg-info/
+
+# Build output
+build/
+dist/
+*.spec.bak
+
+# Local data and OS files
+data/
+*.csv
+*.xlsx
+.DS_Store
