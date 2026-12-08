@@ -42,8 +42,11 @@ function connectWs() {
       case "sample": onSample(msg.d); break;
       case "log": app.logs.push(msg.entry); if (app.logs.length > 500) app.logs.shift();
         appendLog(msg.entry); if (msg.entry.level !== "info") toast(msg.entry.msg, msg.entry.level); break;
-      case "rejected": toast(msg.msg, "warning"); renderState(); break;
-      case "scan_result": renderScan(msg.cars); break;
+      case "rejected":
+        toast(msg.msg, "warning"); renderState();
+        if (msg.request?.type === "scan") $("#scan-status").textContent = msg.msg;
+        break;
+      case "scan_state": onScanState(msg); break;
     }
   };
   ws.onclose = () => {
@@ -377,16 +380,47 @@ async function loadRecordings() {
 }
 
 function toast(msg, level = "info") {
+  const box = $("#toasts");
+  // A modal dialog sits in the browser's top layer above everything else:
+  // move the toasts into it so they stay visible.
+  const host = document.querySelector("dialog[open]") ?? document.body;
+  if (box.parentElement !== host) host.append(box);
+  const ms = level === "info" ? 3500 : 7000;
+  // The same message again (e.g. while a slider is dragged): extend, don't stack.
+  const same = [...box.children].find(el => el.textContent === msg);
+  if (same) { clearTimeout(same._timer); same._timer = setTimeout(() => same.remove(), ms); return; }
   const el = document.createElement("div");
   el.className = "toast " + level; el.textContent = msg;
-  $("#toasts").append(el);
-  setTimeout(() => el.remove(), level === "info" ? 3500 : 7000);
+  box.append(el);
+  el._timer = setTimeout(() => el.remove(), ms);
 }
 
-function renderScan(cars) {
-  $("#scan-status").textContent = "";
+// Scan progress: the server reports start, devices as they are found, and the end.
+function onScanState(sc) {
+  clearInterval(app.scanTimer);
+  if (sc.running) {
+    app.scanT0 ??= performance.now();
+    const tick = () => {
+      const left = Math.max(0, sc.timeout_s - (performance.now() - app.scanT0) / 1000);
+      $("#scan-bar").style.width = `${100 * (1 - left / sc.timeout_s)}%`;
+      $("#scan-status").textContent = t("connect.scanning")
+        .replace("{s}", Math.ceil(left)).replace("{n}", sc.cars.length);
+    };
+    tick(); app.scanTimer = setInterval(tick, 200);
+    renderScan(sc.cars, true);
+  } else if (app.scanT0 != null) {          // a scan this page watched has ended
+    app.scanT0 = null;
+    $("#scan-status").textContent = sc.error ?? t("connect.found").replace("{n}", sc.cars.length);
+    if (sc.error) $("#cars").innerHTML = ""; else renderScan(sc.cars);
+  }
+  $("#scan-progress").hidden = !sc.running;
+  $("#btn-scan").disabled = sc.running;
+}
+
+function renderScan(cars, running = false) {
   const tb = $("#cars");
-  if (!cars.length) { tb.innerHTML = `<tr><td colspan="5" class="muted">${t("connect.none")}</td></tr>`; return; }
+  if (!cars.length) {
+    if (running) { tb.innerHTML = ""; return; } tb.innerHTML = `<tr><td colspan="5" class="muted">${t("connect.none")}</td></tr>`; return; }
   tb.replaceChildren(...cars.map(c => {
     const tr = document.createElement("tr");
     tr.innerHTML = `<td class="mono"></td><td class="mono"></td><td></td><td></td><td><button type="button" class="btn"></button></td>`;
@@ -427,7 +461,7 @@ function boot() {
   document.addEventListener("keydown", e => { if (e.key === "Escape") stopAll(); });
   $("#btn-take").addEventListener("click", () => send({ type: "take_control" }));
   $("#btn-connect").addEventListener("click", () => { $("#dlg-connect").showModal(); });
-  $("#btn-scan").addEventListener("click", () => { $("#scan-status").textContent = t("connect.scanning"); $("#cars").innerHTML = ""; send({ type: "scan" }); });
+  $("#btn-scan").addEventListener("click", () => { $("#scan-status").textContent = ""; send({ type: "scan" }); });
   $("#btn-disconnect").addEventListener("click", () => send({ type: "disconnect" }));
   $("#btn-record").addEventListener("click", () => send({ type: "record", on: !app.state?.recording.active }));
   $("#btn-about").addEventListener("click", () => $("#dlg-about").showModal());

@@ -37,6 +37,7 @@ log = logging.getLogger(__name__)
 KEEPALIVE_S = 0.5
 IO_ERRORS_BEFORE_RECONNECT = 3
 HISTORY_SECONDS = 600
+ADVICE_COOLDOWN_S = 15.0   # the same advice (e.g. "not on the bench") at most this often
 
 
 class CarLink(Protocol):
@@ -58,8 +59,9 @@ class Client:
 
 class Controller:
     def __init__(self, *, open_link: Callable[[str | None], Awaitable[CarLink]],
-                 scan: Callable[[], Awaitable[list[dict]]], data_dir: Path,
-                 deadman_s: float = 2.0, simulated: bool = False,
+                 scan: Callable[[Callable[[list[dict]], None]], Awaitable[list[dict]]],
+                 data_dir: Path, deadman_s: float = 2.0, simulated: bool = False,
+                 scan_timeout_s: float = 8.0,
                  recup_limit_s: float = rules.RECUP_LIMIT_S,
                  electrolyzer_timeout_s: float = rules.ELECTROLYZER_TIMEOUT_S) -> None:
         self._open_link = open_link
@@ -69,6 +71,7 @@ class Controller:
         self.simulated = simulated
         self.recup_limit_s = recup_limit_s
         self.elz_timeout_s = electrolyzer_timeout_s
+        self.scan_timeout_s = scan_timeout_s
 
         self.sp = Setpoints()
         self.link: CarLink | None = None
@@ -94,6 +97,10 @@ class Controller:
         self._elz_since: float | None = None
         self._watchdog_task: asyncio.Task | None = None
         self._bg: set[asyncio.Task] = set()
+        self._scan_task: asyncio.Task | None = None
+        self.scan_state: dict = {"running": False, "timeout_s": scan_timeout_s,
+                                 "cars": [], "error": None}
+        self._last_note: dict[str, float] = {}   # advice text -> last time shown
 
     def _spawn(self, coro) -> None:
         t = asyncio.get_running_loop().create_task(coro)
@@ -108,6 +115,7 @@ class Controller:
     async def shutdown(self) -> None:
         if self._watchdog_task:
             self._watchdog_task.cancel()
+        await self._cancel_scan()
         await self.disconnect(reason="server shutting down")
         self.recorder.stop()
 
@@ -171,6 +179,13 @@ class Controller:
         getattr(log, "warning" if level == "warning" else "error" if level == "error" else "info")(msg)
         self._spawn(self.broadcast({"type": "log", "entry": entry}))
 
+    def advise(self, msg: str, cooldown_s: float = ADVICE_COOLDOWN_S) -> None:
+        """A warning that repeats while a slider is dragged: show it once per cooldown."""
+        now = time.monotonic()
+        if now - self._last_note.get(msg, -cooldown_s) >= cooldown_s:
+            self._last_note[msg] = now
+            self.note("warning", msg)
+
     async def broadcast(self, msg: dict) -> None:
         dead = []
         for c in list(self.clients.values()):
@@ -228,7 +243,7 @@ class Controller:
                 await self.set(str(msg.get("key")), msg.get("value"))
             elif kind == "scan":
                 self._require_control(c)
-                return {"type": "scan_result", "cars": await self._scan()}
+                await self.start_scan()
             elif kind == "connect":
                 self._require_control(c)
                 await self.connect(msg.get("address") or None)
@@ -252,7 +267,7 @@ class Controller:
             raise Rejected("Not connected to a car.")
         new, notes = rules.apply_change(self.sp, key, value, bench_connected=self.bench_connected)
         for n in notes:
-            self.note("warning", n)
+            self.advise(n)
         self._log_switches(self.sp, new)
         self._set_sp(new)
         await self.broadcast_state()
@@ -309,10 +324,61 @@ class Controller:
             self._set_sp(replace(self.sp, electrolyzer_v=0.0))
             self._spawn(self.broadcast_state())
 
+    # -- scanning -----------------------------------------------------------------
+    # The scan runs as a task, so the browser's messages (heartbeats included)
+    # keep flowing while it runs; progress goes to every browser.
+    def scan_message(self) -> dict:
+        return {"type": "scan_state", **self.scan_state}
+
+    async def start_scan(self) -> None:
+        if self._scan_task and not self._scan_task.done():
+            await self.broadcast(self.scan_message())     # already running: show its progress
+            return
+        if self._io_task and not self._io_task.done():
+            raise Rejected("Disconnect from the car before scanning.")
+        self.scan_state = {"running": True, "timeout_s": self.scan_timeout_s,
+                           "cars": [], "error": None}
+        self._scan_task = asyncio.create_task(self._run_scan(), name="scan")
+        await self.broadcast(self.scan_message())
+
+    async def _run_scan(self) -> None:
+        last = 0.0
+
+        def on_update(cars: list[dict]) -> None:
+            nonlocal last
+            self.scan_state["cars"] = cars
+            now = time.monotonic()
+            if now - last >= 0.5:
+                last = now
+                self._spawn(self.broadcast(self.scan_message()))
+
+        try:
+            self.scan_state["cars"] = await self._scan(on_update)
+        except asyncio.CancelledError:
+            pass
+        except HyDriveError as e:
+            self.scan_state["error"] = str(e)
+            self.note("error", str(e))
+        except Exception as e:  # noqa: BLE001
+            log.exception("scan failed")
+            self.scan_state["error"] = f"Bluetooth scan failed: {e!r}"
+            self.note("error", self.scan_state["error"])
+        finally:
+            self.scan_state["running"] = False
+            self._spawn(self.broadcast(self.scan_message()))
+
+    async def _cancel_scan(self) -> None:
+        task, self._scan_task = self._scan_task, None
+        if task and not task.done():
+            task.cancel()
+            with contextlib.suppress(asyncio.CancelledError, Exception):
+                await task
+
     # -- link management -----------------------------------------------------
     async def connect(self, address: str | None) -> None:
         if self._io_task and not self._io_task.done():
             raise Rejected("Already connected or connecting. Disconnect first.")
+        await self._cancel_scan()   # the OS stacks do not like scanning while connecting
         self.address = address
         self._want_connected = True
         self._io_task = asyncio.create_task(self._run_link(), name="car-io")

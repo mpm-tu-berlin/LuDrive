@@ -25,7 +25,7 @@ def make(tmp_path, **kw):
         cars.append(RecordingCar())
         return cars[-1]
 
-    async def scan():
+    async def scan(on_update):
         return []
 
     ctl = Controller(open_link=open_link, scan=scan, data_dir=tmp_path, **kw)
@@ -55,6 +55,67 @@ async def connected(ctl):
 
 def run(coro):
     return asyncio.run(coro)
+
+
+def test_scan_runs_in_the_background_and_reports_progress(tmp_path):
+    # Seen on hardware: the 8 s scan blocked the browser's messages, the
+    # dead-man switch took control away and later Scan clicks were rejected.
+    async def go():
+        found = {"address": "AA", "name": "EtudeCar", "likely_car": True}
+
+        async def slow_scan(on_update):
+            await asyncio.sleep(0.3)
+            on_update([found])
+            await asyncio.sleep(0.5)
+            return [found]
+        ctl = Controller(open_link=None, scan=slow_scan, data_dir=tmp_path, deadman_s=0.4)
+        await ctl.start()
+        c, inbox = await client(ctl)
+        assert await ctl.handle(c, {"type": "scan"}) is None      # returns at once
+        assert await ctl.handle(c, {"type": "scan"}) is None      # second click: no new scan
+        for _ in range(6):                                        # heartbeats keep flowing
+            await asyncio.sleep(0.2)
+            await ctl.handle(c, {"type": "hb"})
+        assert ctl.controller_id == c.id
+        scans = [m for m in inbox if m["type"] == "scan_state"]
+        assert scans[0]["running"] and scans[0]["timeout_s"] == 8.0
+        assert any(m["running"] and m["cars"] == [found] for m in scans)
+        assert not scans[-1]["running"] and scans[-1]["cars"] == [found]
+        await ctl.shutdown()
+    run(go())
+
+
+def test_scan_errors_are_reported_in_the_scan_state(tmp_path):
+    from hydrive.ble import BluetoothUnavailable
+
+    async def go():
+        async def broken(on_update):
+            raise BluetoothUnavailable("Bluetooth is off")
+        ctl = Controller(open_link=None, scan=broken, data_dir=tmp_path)
+        await ctl.start()
+        c, inbox = await client(ctl)
+        await ctl.handle(c, {"type": "scan"})
+        await asyncio.sleep(0.05)
+        last = [m for m in inbox if m["type"] == "scan_state"][-1]
+        assert not last["running"] and last["error"] == "Bluetooth is off"
+        await ctl.shutdown()
+    run(go())
+
+
+def test_repeated_advice_has_a_cooldown(tmp_path):
+    async def go():
+        ctl, cars = make(tmp_path)
+        c, _ = await connected(ctl)
+        cars[0].on_bench = False
+        await asyncio.sleep(0.3)                       # telemetry reports "off the bench"
+        assert ctl.bench_connected is False
+        for v in (10, 20, 30, 40):                     # dragging the e-load slider
+            await ctl.handle(c, {"type": "set", "key": "eload_a", "value": v / 100})
+            await asyncio.sleep(0.05)
+        bench = [e for e in ctl.logs if e["level"] == "warning" and "bench" in e["msg"]]
+        assert len(bench) == 1
+        await ctl.shutdown()
+    run(go())
 
 
 def test_setpoints_reach_the_car_and_samples_flow(tmp_path):

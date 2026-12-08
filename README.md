@@ -82,8 +82,8 @@ The car has no link-loss failsafe, so the backend handles safety:
   behaves the same way; the manual only uses recuperation on the bench.
 - **Confirmed:** reverse gear as negative drive power, speed and rpm, the
   status flags (byte 6), supercap voltage in mV. Current signs: fuel cell
-  delivering = positive (inverted on the wire); supercap charging = positive,
-  discharging = negative.
+  delivering = positive (inverted on the wire); supercap the same way,
+  discharging = positive and charging = negative (also inverted on the wire).
 - **Still provisional:** the error code and the remaining analog fields. See
   PROTOCOL.md; all of them are mapped in `hydrive/measurements.py`.
 

@@ -108,8 +108,8 @@ export function updateFlow(m, sp, connected) {
   edge("tbc-tb", tbOn, (s.tb_a ?? 0) / 2);
   edge("tbc-bat", set.charge_battery, 0.3);
   edge("fc-emc", fcOn, (s.fc_w ?? 0) / 1.2);
-  // Sign as on the car: current out of the supercap is negative, into it positive.
-  edge("sc-emc", Math.abs(scA) > 0.01, Math.abs(scA) / 0.8, scA > 0);
+  // Same sign as the fuel cell: delivering (out of the supercap) > 0, charging < 0.
+  edge("sc-emc", Math.abs(scA) > 0.01, Math.abs(scA) / 0.8, scA < 0);
   edge("emc-motor", (driving && moving) || recup, (s.speed_kmh ?? 0) / 8, recup);
   edge("emc-fan", (set.fan_cm3s ?? 0) > 0 && connected, (set.fan_cm3s ?? 0) / 616);
   edge("emc-eload", (set.eload_a ?? 0) > 0 && (fcOn || Math.abs(scA) > 0.01), set.eload_a ?? 0);

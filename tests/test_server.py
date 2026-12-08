@@ -13,10 +13,10 @@ def make_app(tmp_path):
     return create_app(build_controller(args))
 
 
-def recv_until(ws, kind, limit=200):
+def recv_until(ws, kind, limit=200, where=lambda m: True):
     for _ in range(limit):
         msg = ws.receive_json()
-        if msg["type"] == kind:
+        if msg["type"] == kind and where(msg):
             return msg
     raise AssertionError(f"no {kind} message")
 
@@ -30,7 +30,9 @@ def test_page_and_websocket_session(tmp_path):
             state = recv_until(ws, "state")
             assert state["controller"] == hello["client"]
             ws.send_json({"type": "scan"})
-            cars = recv_until(ws, "scan_result")["cars"]
+            assert recv_until(ws, "scan_state", where=lambda m: m["running"])["timeout_s"] > 0
+            cars = recv_until(ws, "scan_state", where=lambda m: not m["running"])["cars"]
+            assert cars and cars[0]["likely_car"]
             ws.send_json({"type": "connect", "address": cars[0]["address"]})
             while recv_until(ws, "state")["link"]["status"] != "connected":
                 pass
@@ -58,7 +60,7 @@ def test_reply_after_a_failed_broadcast_is_a_quiet_disconnect(tmp_path):
     ctl = app.state.controller
     scan_started = asyncio.Event()
 
-    async def slow_scan():
+    async def slow_scan(on_update):
         scan_started.set()
         await asyncio.sleep(0.2)
         return []

@@ -93,7 +93,7 @@ followed by a byte reverse and a type cast. Signed 16-bit values are mV or mA ÷
 | 14–15 | i16 | battery voltage, mV | C |
 | 16–19 | i32 | wheel pulse period. rev/s = 1e6 / period / 3; km/h = rev/s × 0.108576 × 3.6; rpm = rev/s × 60 | C (formula plausible on hardware) |
 | 20–21 | i16 | supercap voltage, mV (the ×10 guess read 31.5 V on hardware) | C |
-| 22–23 | i16 | supercap current, mA; charging positive, discharging negative. Already offset-free on the wire (raw ≈ 6 at rest; the PC-side Hall formula (V − 3.3/2) × 10 gave a constant −16.44 A) | P (scale) |
+| 22–23 | i16 | supercap current, mA; on the wire charging positive, discharging negative. The UI flips it so that delivering is positive, as for the fuel cell. Already offset-free on the wire (raw ≈ 6 at rest; the PC-side Hall formula (V − 3.3/2) × 10 gave a constant −16.44 A) | P (scale) |
 | 24–25 | i16 | fuel-cell current, mA, **negative** while the stack delivers (sign confirmed on hardware; the UI flips it) | P (scale) |
 | 26–35 | 5 × i16 | fuel-cell cell voltages 1–5; stack voltage = their sum | P |
 | 36–39 | 2 × i16 | electrolyzer voltage, current | P |

@@ -168,6 +168,8 @@ input.recup { accent-color: #6f8f0a; }
 .cells-cap { font-size: .75rem; color: var(--muted); text-align: center; }
 .meter { margin-top: .6rem; height: 18px; background: #eef1f4; border-radius: 4px; position: relative; overflow: hidden; }
 .meter i { position: absolute; inset: 0 auto 0 0; background: var(--sc); width: 0; transition: width .2s; }
+#scan-progress { height: 6px; margin: .2rem 0 .6rem; }
+#scan-progress i { background: var(--accent); transition: width .2s linear; }
 .meter span { position: absolute; inset: 0; text-align: center; font-size: .75rem; line-height: 18px; font-weight: 600; }
 
 /* ---------- charts ---------- */

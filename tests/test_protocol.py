@@ -66,6 +66,16 @@ def test_telemetry_confirmed_fields():
     assert t.speed_period_raw == 12345
 
 
+def test_source_currents_are_positive_when_delivering():
+    # On the wire both currents are negative while the source delivers.
+    raw = bytearray(47)
+    raw[22:24] = (-1500).to_bytes(2, "little", signed=True)   # supercap discharging
+    raw[24:26] = (-800).to_bytes(2, "little", signed=True)    # fuel cell delivering
+    p = Telemetry.decode(bytes(raw)).provisional
+    assert p["supercap_a"] == pytest.approx(1.5)
+    assert p["fuel_cell_a"] == pytest.approx(0.8)
+
+
 def test_telemetry_too_short_has_clear_message():
     with pytest.raises(ValueError, match="too short"):
         Telemetry.decode(b"\x00" * 10)

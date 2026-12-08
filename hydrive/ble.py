@@ -17,6 +17,7 @@ from __future__ import annotations
 import asyncio
 import logging
 import sys
+from collections.abc import Callable
 from dataclasses import dataclass
 
 from bleak import BleakClient, BleakScanner
@@ -115,18 +116,36 @@ def _looks_like_car(device: BLEDevice, adv: AdvertisementData) -> bool:
     return _name_matches(adv.local_name or device.name) or is_bluegiga(device.address)
 
 
-async def scan(timeout: float = 8.0) -> list[FoundCar]:
-    """Return all advertising devices, likely cars first."""
+def _sorted_cars(cars) -> list[FoundCar]:
+    return sorted(cars, key=lambda c: (not c.likely_car, -(c.rssi if c.rssi is not None else -127)))
+
+
+async def scan(timeout: float = 8.0,
+               on_update: Callable[[list[FoundCar]], None] | None = None) -> list[FoundCar]:
+    """Scan for `timeout` seconds; return all advertising devices, likely cars first.
+
+    on_update, if given, is called with the list so far whenever a device is
+    seen, so a UI can show results while the scan is still running.
+    """
+    seen: dict[str, FoundCar] = {}
+
+    def detected(d: BLEDevice, a: AdvertisementData) -> None:
+        prev = seen.get(d.address)
+        # the name may come only in some packets (scan response): keep it
+        name = a.local_name or d.name or (prev.name if prev else None)
+        mfr = dict(a.manufacturer_data) or (prev.manufacturer_data if prev else {})
+        seen[d.address] = FoundCar(d, a.rssi, name, mfr)
+        if on_update:
+            on_update(_sorted_cars(seen.values()))
+
     try:
-        found = await BleakScanner.discover(timeout=timeout, return_adv=True)
+        async with BleakScanner(detection_callback=detected):
+            await asyncio.sleep(timeout)
     except BleakBluetoothNotAvailableError as e:
         raise BluetoothUnavailable(f"Bluetooth is not available: {e}. {_platform_hint()}") from e
     except BleakError as e:
         raise BluetoothUnavailable(f"Bluetooth scan failed: {e}. {_platform_hint()}") from e
-    cars = [FoundCar(d, a.rssi, a.local_name or d.name, dict(a.manufacturer_data))
-            for d, a in found.values()]
-    cars.sort(key=lambda c: (not c.likely_car, -(c.rssi if c.rssi is not None else -127)))
-    return cars
+    return _sorted_cars(seen.values())
 
 
 async def find_car(address: str | None, timeout: float = 10.0) -> BLEDevice:

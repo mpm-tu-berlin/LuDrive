@@ -7,6 +7,7 @@
 from __future__ import annotations
 
 import argparse
+import asyncio
 import logging
 import sys
 import threading
@@ -27,13 +28,20 @@ def _default_data_dir() -> Path:
 
 
 def build_controller(args: argparse.Namespace) -> Controller:
+    scan_timeout = getattr(args, "scan_timeout", 8.0)
     if args.sim:
+        scan_timeout = 2.0
         async def open_link(_address):
             return SimCar(on_bench=not args.sim_off_bench)
 
-        async def scan():
-            return [{"address": SIM_ADDRESS, "legacy_id": "000000800700", "rssi": -42,
-                     "name": "EtudeCar (simulated)", "likely_car": True}]
+        async def scan(on_update):
+            # pretend to scan, so the UI's progress display can be tried out
+            car = {"address": SIM_ADDRESS, "legacy_id": "000000800700", "rssi": -42,
+                   "name": "EtudeCar (simulated)", "likely_car": True}
+            await asyncio.sleep(0.6)
+            on_update([car])
+            await asyncio.sleep(scan_timeout - 0.6)
+            return [car]
     else:
         from hydrive.ble import HyDriveCar, find_car
         from hydrive.ble import scan as ble_scan
@@ -42,13 +50,17 @@ def build_controller(args: argparse.Namespace) -> Controller:
             device = await find_car(address or args.address, timeout=args.scan_timeout)
             return HyDriveCar(device, write_uuid=args.write_uuid, read_uuid=args.read_uuid)
 
-        async def scan():
-            cars = await ble_scan(timeout=args.scan_timeout)
+        def as_dicts(cars):
             return [{"address": c.device.address, "legacy_id": c.legacy_id, "rssi": c.rssi,
                      "name": c.name, "likely_car": c.likely_car} for c in cars if c.likely_car]
 
+        async def scan(on_update):
+            cars = await ble_scan(timeout=scan_timeout,
+                                  on_update=lambda found: on_update(as_dicts(found)))
+            return as_dicts(cars)
+
     return Controller(open_link=open_link, scan=scan, data_dir=args.data_dir,
-                      deadman_s=args.deadman, simulated=args.sim)
+                      deadman_s=args.deadman, simulated=args.sim, scan_timeout_s=scan_timeout)
 
 
 def main(argv: list[str] | None = None) -> int:

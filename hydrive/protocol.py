@@ -202,7 +202,7 @@ class Telemetry:
             # Hardware: the old Hall-sensor formula (raw/1000 - 3.3/2) * 10 read a
             # constant -16.44 A at rest, i.e. raw = 6. The firmware already sends
             # an offset-free signed value; mA is the working assumption.
-            "supercap_a": i16(22) / 1000.0,
+            "supercap_a": -i16(22) / 1000.0,    # delivering > 0, like the fuel cell
             "supercap_a_raw": i16(22),
             # Sign confirmed on hardware: the raw value is negative while the
             # stack delivers current, so it is flipped to read positive.
@@ -264,7 +264,7 @@ def build_telemetry(*, index: int = 0, revs: tuple[int, int, int, int] = (1, 1, 
     out[14:16] = i16(battery_v * 1000)
     out[16:20] = struct.pack("<i", speed_period_raw)
     out[20:22] = i16(supercap_v * 1000)
-    out[22:24] = i16(supercap_a * 1000)
+    out[22:24] = i16(-supercap_a * 1000)
     out[24:26] = i16(-fuel_cell_a * 1000)
     for k, v in enumerate(fc_cell_v[:5]):
         out[26 + 2 * k:28 + 2 * k] = i16(v * 1000)

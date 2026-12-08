@@ -329,6 +329,7 @@
     <h3 data-i18n="connect.title">Connect to a car</h3>
     <p class="muted" data-i18n="connect.help">Switch the car on (BT LED blinking) and scan. All cars are called "EtudeCar": with several cars in the room, hold yours close and pick the strongest signal, or compare the old-UI ID.</p>
     <div class="toolbar"><button type="button" class="btn" id="btn-scan" data-i18n="connect.scan">Scan</button><span id="scan-status" class="muted"></span></div>
+    <div class="meter" id="scan-progress" hidden><i id="scan-bar"></i></div>
     <table class="cars"><thead><tr><th data-i18n="connect.addr">Address</th><th data-i18n="connect.legacy">Old-UI ID</th><th>RSSI</th><th>Name</th><th></th></tr></thead><tbody id="cars"></tbody></table>
     <div class="dlg-buttons"><button class="btn" value="cancel" data-i18n="cancel">Cancel</button></div>
   </form>

@@ -48,6 +48,7 @@ def create_app(controller: Controller) -> FastAPI:
             await send({"type": "hello", "client": client.id})
             await send({"type": "history", "samples": list(controller.history),
                         "logs": list(controller.logs)})
+            await send(controller.scan_message())
             await controller.broadcast_state()
             while True:
                 try:

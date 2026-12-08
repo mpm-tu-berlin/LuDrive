@@ -61,7 +61,7 @@ class SimCar:
             sample_period_ms=self.cmd.sample_period_100ms * 100,
             battery_v=self.battery_v + noise(0.003),
             speed_period_raw=period_from_speed(self.speed_kmh),
-            supercap_v=self.sc_v + noise(0.005), supercap_a=-self.sc_a + noise(0.01),  # car: charging > 0
+            supercap_v=self.sc_v + noise(0.005), supercap_a=self.sc_a + noise(0.01),  # delivering > 0
             fuel_cell_a=max(0.0, self.fc_a + noise(0.003)),
             fc_cell_v=tuple(max(0.0, c + noise(0.003)) for c in self.cells),
             electrolyzer_v=max(0.0, self.elz_v + noise(0.003)),
