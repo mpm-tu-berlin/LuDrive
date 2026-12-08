@@ -87,6 +87,32 @@ The car has no link-loss failsafe, so the backend handles safety:
 - **Still provisional:** the error code and the remaining analog fields. See
   PROTOCOL.md; all of them are mapped in `hydrive/measurements.py`.
 
+## Single-file executable
+
+For classroom PCs there is one executable per platform, with no Python and no
+installation needed. It opens a console window that shows the log, and opens
+the UI in the default browser. Closing the console stops the server. Options
+work as above, e.g. `hydrive-ui-windows-x64.exe --sim`.
+
+CI builds the executables on every push (`.github/workflows/build.yml`): Windows
+x64, Linux x64 (glibc 2.35+), macOS arm64 and macOS Intel. A tag `v*` attaches
+them to a GitHub release. To build one locally on the current OS:
+
+```sh
+uv run --with pyinstaller==6.22.3 pyinstaller --clean --noconfirm packaging/hydrive.spec
+# -> dist/hydrive-ui (dist/hydrive-ui.exe on Windows)
+```
+
+The executables are not code-signed, so the first start needs one extra click:
+- **Windows:** SmartScreen says "Windows protected your PC": More info → Run
+  anyway.
+- **macOS:** after a download, Gatekeeper blocks the file. Allow it in System
+  Settings → Privacy & Security → Open Anyway, or run
+  `xattr -d com.apple.quarantine hydrive-ui-macos-arm64`. Start it from
+  Terminal, which also asks for Bluetooth permission.
+- **Linux:** unpack the `.tar.gz` and run `./hydrive-ui-linux-x64`. The user
+  needs access to BlueZ.
+
 ## Setup
 
 ```sh
