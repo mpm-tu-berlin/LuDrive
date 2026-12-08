@@ -1,0 +1,114 @@
+# Publish a GitHub release when a tag vX.Y.Z is pushed.
+#
+# The executables are not built again if the build workflow already ran for
+# the tagged commit on main and its artifacts have not expired: the release
+# waits for that run (it may still be going when tag and commit are pushed
+# together) and takes its artifacts. Otherwise it calls build.yml itself.
+name: release
+
+on:
+  push:
+    tags: ["v[0-9]+.[0-9]+.[0-9]+"]
+
+permissions:
+  contents: read
+
+jobs:
+  prepare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+      actions: read
+    outputs:
+      run_id: ${{ steps.find.outputs.run_id }}
+      version: ${{ steps.version.outputs.version }}
+    steps:
+      - uses: actions/checkout@v7
+
+      - name: Tag must match the package version
+        id: version
+        run: |
+          pkg=$(sed -n 's/^__version__ = "\(.*\)".*/\1/p' hydrive_ui/__init__.py)
+          tag=${GITHUB_REF_NAME#v}
+          if [ "$pkg" != "$tag" ]; then
+            echo "::error::Tag $GITHUB_REF_NAME does not match __version__ = $pkg in hydrive_ui/__init__.py"
+            exit 1
+          fi
+          echo "version=$pkg" >> "$GITHUB_OUTPUT"
+
+      - name: Find the main build of this commit
+        id: find
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          id=""
+          # a push of commit + tag starts both workflows at once: give the build a moment to appear
+          for i in 1 2 3 4 5 6; do
+            id=$(gh run list -R "$GITHUB_REPOSITORY" --workflow build.yml --event push \
+                   --commit "$GITHUB_SHA" --limit 1 --json databaseId --jq '.[0].databaseId // empty')
+            [ -n "$id" ] && break
+            sleep 10
+          done
+          if [ -z "$id" ]; then
+            echo "No main build for $GITHUB_SHA: building here."; exit 0
+          fi
+          echo "Found build run $id, waiting for it to finish"
+          if ! gh run watch "$id" -R "$GITHUB_REPOSITORY" --exit-status --interval 30 > /dev/null; then
+            echo "::error::Build run $id for this commit failed"; exit 1
+          fi
+          n=$(gh api "repos/$GITHUB_REPOSITORY/actions/runs/$id/artifacts" \
+                --jq '[.artifacts[] | select(.expired | not)] | length')
+          if [ "$n" -ge 4 ]; then
+            echo "Reusing the $n artifacts of build run $id"
+            echo "run_id=$id" >> "$GITHUB_OUTPUT"
+          else
+            echo "Artifacts of run $id expired: building here."
+          fi
+
+  build:
+    needs: prepare
+    if: needs.prepare.outputs.run_id == ''
+    uses: ./.github/workflows/build.yml
+
+  publish:
+    needs: [prepare, build]
+    if: >-
+      always() && needs.prepare.result == 'success' &&
+      (needs.build.result == 'success' || needs.build.result == 'skipped')
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+      actions: read
+    steps:
+      - name: Download the executables
+        uses: actions/download-artifact@v8
+        with:
+          run-id: ${{ needs.prepare.outputs.run_id || github.run_id }}
+          github-token: ${{ github.token }}
+          path: out
+          merge-multiple: true
+
+      - name: Checksums
+        working-directory: out
+        run: sha256sum * > SHA256SUMS.txt && cat SHA256SUMS.txt
+
+      - uses: softprops/action-gh-release@v3
+        with:
+          name: LuDrive ${{ github.ref_name }}
+          generate_release_notes: true
+          fail_on_unmatched_files: true
+          files: out/*
+          body: |
+            Single-file executables: download, run, and the UI opens in your browser.
+            No Python or installation needed. Try it without the car with `--sim`.
+
+            | Platform | File |
+            |---|---|
+            | Windows 10/11 (x64) | `hydrive-ui-windows-x64.exe` |
+            | macOS, Apple silicon | `hydrive-ui-macos-arm64.tar.gz` |
+            | macOS, Intel | `hydrive-ui-macos-x64.tar.gz` |
+            | Linux x64 (glibc 2.35+, BlueZ) | `hydrive-ui-linux-x64.tar.gz` |
+
+            The files are not code-signed. Windows: SmartScreen → *More info* → *Run anyway*.
+            macOS: unpack, then allow it in System Settings → Privacy & Security, or run
+            `xattr -d com.apple.quarantine hydrive-ui-macos-*` and start it from Terminal.

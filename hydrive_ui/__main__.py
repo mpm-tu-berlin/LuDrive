@@ -15,6 +15,7 @@ from pathlib import Path
 
 import uvicorn
 
+from . import __version__
 from .controller import Controller
 from .server import create_app
 from .sim import SIM_ADDRESS, SimCar
@@ -72,13 +73,14 @@ def main(argv: list[str] | None = None) -> int:
                     help="where measurements are saved (default ~/Documents/HyDrive/Save)")
     ap.add_argument("--no-browser", action="store_true", help="do not open a browser")
     ap.add_argument("-v", "--verbose", action="store_true")
+    ap.add_argument("--version", action="version", version=f"%(prog)s {__version__}")
     args = ap.parse_args(argv)
 
     logging.basicConfig(level=logging.DEBUG if args.verbose else logging.INFO,
                         format="%(asctime)s %(levelname)-7s %(name)s: %(message)s")
     app = create_app(build_controller(args))
     url = f"http://{'localhost' if args.host in ('127.0.0.1', '0.0.0.0') else args.host}:{args.port}/"
-    print(f"HyDrive Control Suite: {url}" + ("  (simulated car)" if args.sim else ""))
+    print(f"HyDrive Control Suite {__version__}: {url}" + ("  (simulated car)" if args.sim else ""))
     if args.host == "0.0.0.0":
         print("Reachable from other devices on this network. Only one browser at a time can "
               "control the car; everyone can press STOP.")

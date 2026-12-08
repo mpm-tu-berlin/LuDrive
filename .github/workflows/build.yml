@@ -1,23 +1,28 @@
-# Single-file executables for Windows, Linux and macOS.
+# Test, build and smoke-test the single-file executables.
 #
-# Every push / pull request: run the tests, build one executable per platform
-# on its own runner (PyInstaller cannot cross-compile), smoke-test it and
-# upload it as a workflow artifact. A tag "v*" also publishes a GitHub release.
+# Runs on every push to main and every pull request; release.yml reuses the
+# artifacts of the main build for the tagged commit (or calls this workflow
+# if there are none). PyInstaller cannot cross-compile, so every platform
+# builds on its own runner.
 name: build
 
 on:
   push:
     branches: [main]
-    tags: ["v*"]
   pull_request:
   workflow_dispatch:
+  workflow_call:
+
+permissions:
+  contents: read
 
 env:
   PYTHON_VERSION: "3.13"
-  PYINSTALLER_VERSION: "6.22.3"
+  PYINSTALLER_VERSION: "6.22.3"  # pinned: new bootloaders tend to trip antivirus heuristics
 
 jobs:
   build:
+    name: ${{ matrix.asset }}
     strategy:
       fail-fast: false
       matrix:
@@ -31,32 +36,28 @@ jobs:
       run:
         shell: bash
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
 
-      - uses: astral-sh/setup-uv@v6
+      - uses: astral-sh/setup-uv@v10
         with:
           python-version: ${{ env.PYTHON_VERSION }}
 
       - name: Install (from uv.lock)
         run: uv sync --locked
 
-      - name: Test
+      - name: Unit tests
         run: uv run pytest -q
 
-      - name: Build
+      - name: Build executable
         run: >
           uv run --with "pyinstaller==${PYINSTALLER_VERSION}"
           pyinstaller --clean --noconfirm packaging/hydrive.spec
 
-      - name: Smoke test (simulated car)
+      - name: Smoke test the executable (simulated car)
         run: |
           exe=dist/hydrive-ui; [ "$RUNNER_OS" = Windows ] && exe=dist/hydrive-ui.exe
-          "$exe" --help
-          "$exe" --sim --no-browser --port 8765 > server.log 2>&1 &
-          for i in $(seq 30); do curl -fsS http://127.0.0.1:8765/ -o page.html && break; sleep 1; done
-          grep -q "<html" page.html
-          curl -fsS http://127.0.0.1:8765/vendor/echarts.min.js -o /dev/null
-          kill $! || true
+          uv run python packaging/smoke_test.py "$exe" \
+            --version "$(uv run python -c 'import hydrive_ui; print(hydrive_ui.__version__)')"
 
       - name: Package
         run: |
@@ -64,30 +65,14 @@ jobs:
           if [ "$RUNNER_OS" = Windows ]; then
             cp dist/hydrive-ui.exe "out/${{ matrix.asset }}"
           else
-            # tar keeps the executable bit (a plain artifact zip loses it)
+            # tar keeps the executable bit (an artifact zip loses it)
             cp dist/hydrive-ui "out/${{ matrix.asset }}"
             tar -C out -czf "out/${{ matrix.asset }}.tar.gz" "${{ matrix.asset }}"
             rm "out/${{ matrix.asset }}"
           fi
 
-      - uses: actions/upload-artifact@v4
+      - uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.asset }}
           path: out/*
           if-no-files-found: error
-
-  release:
-    if: startsWith(github.ref, 'refs/tags/v')
-    needs: build
-    runs-on: ubuntu-latest
-    permissions:
-      contents: write
-    steps:
-      - uses: actions/download-artifact@v4
-        with:
-          path: out
-          merge-multiple: true
-      - uses: softprops/action-gh-release@v2
-        with:
-          files: out/*
-          generate_release_notes: true

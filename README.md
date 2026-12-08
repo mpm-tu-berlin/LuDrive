@@ -94,13 +94,33 @@ installation needed. It opens a console window that shows the log, and opens
 the UI in the default browser. Closing the console stops the server. Options
 work as above, e.g. `hydrive-ui-windows-x64.exe --sim`.
 
-CI builds the executables on every push (`.github/workflows/build.yml`): Windows
-x64, Linux x64 (glibc 2.35+), macOS arm64 and macOS Intel. A tag `v*` attaches
-them to a GitHub release. To build one locally on the current OS:
+Download them from the [releases](https://github.com/mpm-tu-berlin/LuDrive/releases).
+
+**CI** (`.github/workflows/build.yml`) runs on every push to `main` and every
+pull request, on Windows x64, Linux x64 (glibc 2.35+), macOS arm64 and macOS
+Intel. Each runner runs the unit tests, builds the executable and then
+smoke-tests the built file (`packaging/smoke_test.py`): it starts the
+executable with `--sim`, loads the page, connects to the simulated car, drives
+it and presses STOP.
+
+**Releases** (`.github/workflows/release.yml`): bump `__version__` in
+`hydrive_ui/__init__.py`, commit, then tag and push:
+
+```sh
+git tag v0.3.0 && git push origin main v0.3.0
+```
+
+The release reuses the executables of the `main` build of the tagged commit
+(it waits for that build if it is still running), so nothing is built twice.
+It builds them itself only when there is no such build or its artifacts have
+expired. A tag that does not match `__version__` fails the release.
+
+To build one locally on the current OS:
 
 ```sh
 uv run --with pyinstaller==6.22.3 pyinstaller --clean --noconfirm packaging/hydrive.spec
 # -> dist/hydrive-ui (dist/hydrive-ui.exe on Windows)
+uv run python packaging/smoke_test.py dist/hydrive-ui   # end-to-end check
 ```
 
 The executables are not code-signed, so the first start needs one extra click:
@@ -175,3 +195,7 @@ uv run demo_motor.py monitor -v              # decoded + raw hex + provisional f
 
 Please send me some `monitor -v` output captured while the motor runs. With
 it I can confirm the provisional telemetry fields.
+
+## Licence
+
+MIT, see [LICENSE](LICENSE). The vendored Apache ECharts is Apache-2.0.
